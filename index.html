@@ -7729,7 +7729,7 @@
     var e = netEl("netHud");
     if (!net.on) { if (!e.hidden) e.hidden = true; return; }
     e.hidden = false;
-    var t = "🌐 Sen " + net.kills + " – " + net.deaths + " Arkadaş · " + net.ping + " ms";
+    var t = "🌐 Sen " + net.kills + " – " + net.deaths + " Arkadaş · " + net.ping + " ms · v30.12-itme";
     if (net.msgT > 0) t += " · " + net.msg;
     if (e.textContent !== t) e.textContent = t;
   }
