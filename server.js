@@ -18,6 +18,7 @@ const rooms = new Map(); // kod -> bekleyen oda sahibi
 const ctl = (ws, o) => { if (ws.readyState === 1) ws.send("\u0001" + JSON.stringify(o)); };
 
 wss.on("connection", (ws) => {
+  try { ws._socket.setNoDelay(true); } catch (e) {}
   ws.alive = true; ws.peer = null; ws.room = null;
   ws.on("pong", () => { ws.alive = true; });
   ws.on("message", (data, isBinary) => {
