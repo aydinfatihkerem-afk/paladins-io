@@ -6,6 +6,12 @@ const page = path.join(__dirname, "public", "index.html");
 
 const server = http.createServer((req, res) => {
   if (req.url === "/health") { res.writeHead(200); res.end("ok"); return; }
+  if (req.url === "/version") {
+    let info = { dosya: page, var: fs.existsSync(page) };
+    try { const t = fs.readFileSync(page, "utf8"); const st = fs.statSync(page); info.boyut = st.size; info.surum_yazisi_var = t.includes("v30.12-itme"); info.degisme = st.mtime; } catch (e) { info.hata = String(e); }
+    try { info.klasor = fs.readdirSync(__dirname); } catch (e) {}
+    res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" }); res.end(JSON.stringify(info, null, 2)); return;
+  }
   fs.readFile(page, (err, data) => {
     if (err) { res.writeHead(500); res.end("index.html yok"); return; }
     res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-cache" });
