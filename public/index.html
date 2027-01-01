@@ -5178,6 +5178,7 @@
       for (var j = 0; j < tlist.length; j++) {
         var d = tlist[j];
         if (d.dead > 0 || s.type === "aarm") continue;
+        if (d.fr && (s.x - d.fr.px) * d.fr.ca + (s.y - d.fr.py) * d.fr.sa < d.fr.lim) continue; // Fernando kalkanı: arkadan geçer
         var touching = s.type === "oil" ? oilHit(s, nx, ny, d) : segCircle(s.x, s.y, nx, ny, d.x, d.y, d.r + s.r);
         if (touching) { var dd2 = (d.x - s.x) * (d.x - s.x) + (d.y - s.y) * (d.y - s.y); if (dd2 < hitD2) { hit = d; hitD2 = dd2; } }
       }
@@ -7091,7 +7092,7 @@
     if (deathT > 0) ctx.globalAlpha = 0.25;
     if (hero === "maldamba" && md.slitherT > 0) ctx.globalAlpha = 0.4;
     if (hero === "grohk" && gk.ghostT > 0) ctx.globalAlpha = 0.4;
-    if (skInvisible()) ctx.globalAlpha = SK.cloak.alpha;
+    if (skInvisible()) ctx.globalAlpha = net.drawRemote ? 0.03 : SK.cloak.alpha;
     drawShadow(player.x, player.y, player.r);
     var lpT = hero === "buck" ? bu.leapT : (hero === "terminus" ? tm.leapT : (hero === "bombking" ? bm.leapT : 0));
     var lpD = hero === "buck" ? bu.leapDur : (hero === "bombking" ? bm.leapDur : TM.leap.time);
@@ -7499,20 +7500,78 @@
   // arkadaşın Kinessa mayınları: mermilerimiz bunlara çarpabilir; hasarı mayının sahibine bildiririz
   function netMineHit(d, amt) {
     d.flash = 0.12;
-    net.mhAcc[d.mid] = (net.mhAcc[d.mid] || 0) + amt;
+    var g = net.mhAcc[d.gk];
+    if (!g) g = net.mhAcc[d.gk] = { k: d.k, i: d.mid, x: d.x, y: d.y, a: 0 };
+    g.a += amt; g.x = d.x; g.y = d.y;
     texts.push({ x: d.x, y: d.y - 16, vy: -50, txt: String(Math.round(amt)), life: 0.6, max: 0.6, col: "255,255,255" });
   }
+  function netPT(key, k, mid, gk, x, y, r) {
+    var o = net.rmineObj[key];
+    if (!o) o = net.rmineObj[key] = { rmine: 1, dead: 0, hp: 200, max: 200, vx: 0, vy: 0, stun: 0, slowT: 0, slowMul: 0, flash: 0, fearT: 0 };
+    o.k = k; o.mid = mid; o.gk = gk; o.x = x; o.y = y; o.r = r; o.fr = null;
+    net.rmines.push(o);
+    return o;
+  }
+  // arkadaşın deployable'ları (Barik duvar/kubbe/taret/alev, Fernando kalkanı, Grohk totem, Kinessa mayın) ayrı hedefler olarak vurulabilir
   function netUpdateMines() {
-    var arr = [];
-    if (net.rhero === "kinessa" && net.rst && net.rst.mines && !net.rdead && !net.rmenu) {
-      net.rst.mines.forEach(function (m) {
+    net.rmines = [];
+    var st = net.rst, rp = net.rp;
+    if (!st || !rp || net.rdead || net.rmenu) return;
+    var i, h = net.rhero;
+    if (h === "kinessa" && st.mines) {
+      st.mines.forEach(function (m) {
         if (m.state !== "armed" || !(m.hp > 0)) return;
-        var o = net.rmineObj[m.id];
-        if (!o) o = net.rmineObj[m.id] = { rmine: 1, mid: m.id, r: 12, dead: 0, hp: 200, max: 200, vx: 0, vy: 0, stun: 0, slowT: 0, slowMul: 0, flash: 0, fearT: 0 };
-        o.x = m.x; o.y = m.y; arr.push(o);
+        netPT("m" + m.id, "m", m.id, "m" + m.id, m.x, m.y, 12);
       });
+    } else if (h === "barik") {
+      var wl = st.wall;
+      if (wl && wl.hp > 0) {
+        var W = BK.wall, n = 22;
+        for (i = 0; i < n; i++) {
+          var an = wl.a - W.half + (2 * W.half) * i / (n - 1);
+          netPT("w" + i, "w", 0, "w", wl.x + Math.cos(an) * W.radius, wl.y + Math.sin(an) * W.radius, W.thick / 2 + 2);
+        }
+      }
+      if (st.dome && st.dome.hp > 0) netPT("dm", "d", 0, "d", st.dome.x, st.dome.y, BK.dome.radius);
+      if (st.turs) st.turs.forEach(function (t, ti) { if (t.hp > 0) netPT("t" + ti, "t", ti, "t" + ti, t.x, t.y, 15); });
+      if (st.flame && st.flame.hp > 0) netPT("fl", "f", 0, "f", st.flame.x, st.flame.y, 18);
+    } else if (h === "fernando" && st.sh && st.sh.hp > 0) {
+      var S = FE.shield, ca = Math.cos(net.raim), sa = Math.sin(net.raim), cx = rp.x + ca * S.dist, cy = rp.y + sa * S.dist, n2 = 24;
+      for (i = 0; i < n2; i++) {
+        var v = -S.width / 2 + S.width * i / (n2 - 1);
+        var o = netPT("e" + i, "e", 0, "e", cx - sa * v, cy + ca * v, S.thick / 2 + 3);
+        o.fr = { px: rp.x, py: rp.y, ca: ca, sa: sa, lim: S.dist - S.thick };
+      }
+    } else if (h === "grohk" && st.totems) {
+      st.totems.forEach(function (t, ti) { if (t.hp > 0) netPT("g" + ti, "g", ti, "g" + ti, t.x, t.y, 18); });
     }
-    net.rmines = arr;
+  }
+  function netNear(arr, x, y, rad) {
+    var b = null, bd = rad;
+    arr.forEach(function (o) { var dd = Math.hypot(o.x - x, o.y - y); if (dd <= bd) { bd = dd; b = o; } });
+    return b;
+  }
+  // sahip tarafı: rakibin deployable'ıma attığı hasarı uygula
+  function netObjHit(m) {
+    var a = Math.min(+m.a || 0, 20000), x = +m.x || 0, y = +m.y || 0, k = m.k || "m";
+    if (!(a > 0)) return;
+    effects.push({ k: "spark", x: x, y: y, r: 14, t: 0, life: 0.15 });
+    if (k === "m") {
+      if (hero === "kinessa") ks.mines.forEach(function (mm) { if (mm.id === m.i && mm.state === "armed") mm.hp -= a; });
+    } else if (hero === "barik") {
+      if (k === "w" && bk.wall) { bk.wall.hp -= a; bk.wall.flash = 0.12; if (bk.wall.hp <= 0) bk.wall = null; }
+      else if (k === "d" && bk.dome) { bk.dome.hp -= a; bk.dome.flash = 0.12; if (bk.dome.hp <= 0) bk.dome = null; }
+      else if (k === "f" && bk.flame) { bk.flame.hp -= a; bk.flame.flash = 0.12; if (bk.flame.hp <= 0) { effects.push({ k: "burst", x: bk.flame.x, y: bk.flame.y, r: 40, t: 0, life: 0.4 }); bk.flame = null; } }
+      else if (k === "t") {
+        var tu = netNear(bk.turs, x, y, 40);
+        if (tu) { tu.hp -= a; tu.flash = 0.12; if (tu.hp <= 0) { effects.push({ k: "burst", x: tu.x, y: tu.y, r: 34, t: 0, life: 0.4 }); bk.turs.splice(bk.turs.indexOf(tu), 1); } }
+      }
+    } else if (hero === "fernando" && k === "e" && fe.sh) {
+      fe.sh.hp -= a; fe.sh.flash = 0.12; addUlt(a * 0.003);
+    } else if (hero === "grohk" && k === "g") {
+      var tt = netNear(gk.totems, x, y, 40);
+      if (tt) tt.hp -= a;
+    }
   }
   function netGhost() {
     return (hero === "zhin" && z.billowT > 0) || (hero === "furia" && fu.inflameCast > 0) || (hero === "terminus" && tm.deadT > 0) ||
@@ -7639,6 +7698,7 @@
     var rp = net.rp;
     if (!net.on || !rp || net.rmenu) return;
     var rInv = false;
+    net.drawRemote = true;
     var sv = { hero: hero, player: player, aim: aim, deathT: deathT, trail: trail, scoutT: scoutT, z: z, fu: fu, bk: bk, ks: ks, bu: bu, tm: tm, md: md, ax: ax, bm: bm, gk: gk, sk: sk, fe: fe, vk: vk, strikes: strikes };
     try {
       var sh = Object.assign({}, player);
@@ -7649,10 +7709,11 @@
       if (net.rhero === "skye") rInv = skInvisible(); // görünmez Skye: isim, çerçeve ve can çubuğu gösterilmez
       if (!net.rdead) {
         netHeroDraw(net.rhero, time);
-        drawPlayer(time);
+        if (!rInv) drawPlayer(time); // görünmez Skye'nin gövdesi rakibe hiç çizilmez
         if (net.rhero === "bombking") drawBombKingTop(time);
       }
     } catch (e) { net.err = String(e); }
+    net.drawRemote = false;
     hero = sv.hero; player = sv.player; aim = sv.aim; deathT = sv.deathT; trail = sv.trail; scoutT = sv.scoutT;
     z = sv.z; fu = sv.fu; bk = sv.bk; ks = sv.ks; bu = sv.bu; tm = sv.tm; md = sv.md; ax = sv.ax; bm = sv.bm; gk = sv.gk; sk = sv.sk; fe = sv.fe; vk = sv.vk; strikes = sv.strikes;
     if (net.rdead || rInv || net.rdv) return;
@@ -7689,7 +7750,7 @@
         if (m.fr > 0) { net.fearT = Math.max(net.fearT, m.fr); net.fearX = m.fx; net.fearY = m.fy; }
         break;
       case "kb": net.kx = clamp(net.kx + (+m.x || 0), -2500, 2500); net.ky = clamp(net.ky + (+m.y || 0), -2500, 2500); break;
-      case "mh": if (hero === "kinessa") ks.mines.forEach(function (mm) { if (mm.id === m.i && mm.state === "armed") { mm.hp -= Math.min(+m.a || 0, 3000); effects.push({ k: "spark", x: mm.x, y: mm.y, r: 14, t: 0, life: 0.15 }); } }); break;
+      case "mh": netObjHit(m); break;
       case "p": netSend({ t: "o", c: m.c }); break;
       case "o": net.ping = Math.round(performance.now() - m.c); break;
       case "bye": netOff("Arkadaşın bağlantıyı kesti."); break;
@@ -7774,7 +7835,7 @@
     while (net.hitQ.length) { var hq = net.hitQ.shift(); netHitMe(hq.a, hq.x, hq.y); }
     // giden
     if (net.dmgAcc > 0) { netSend({ t: "d", a: Math.round(net.dmgAcc), x: Math.round(player.x), y: Math.round(player.y) }); net.dmgAcc = 0; }
-    for (var mk in net.mhAcc) { if (net.mhAcc[mk] > 0) netSend({ t: "mh", i: +mk, a: Math.round(net.mhAcc[mk]) }); }
+    for (var mk in net.mhAcc) { var mg = net.mhAcc[mk]; if (mg.a > 0) netSend({ t: "mh", k: mg.k, i: mg.i, x: Math.round(mg.x), y: Math.round(mg.y), a: Math.round(mg.a) }); }
     net.mhAcc = {};
     if (Math.abs(rp.vx || 0) + Math.abs(rp.vy || 0) > 1) { netSend({ t: "kb", x: Math.round(rp.vx), y: Math.round(rp.vy) }); rp.vx = 0; rp.vy = 0; }
     netStatusSync();
@@ -7789,7 +7850,7 @@
     var e = netEl("netHud");
     if (!net.on) { if (!e.hidden) e.hidden = true; return; }
     e.hidden = false;
-    var t = "🌐 Sen " + net.kills + " – " + net.deaths + " Arkadaş · " + net.ping + " ms · v30.12-online3";
+    var t = "🌐 Sen " + net.kills + " – " + net.deaths + " Arkadaş · " + net.ping + " ms · v30.12-online4";
     if (net.msgT > 0) t += " · " + net.msg;
     if (e.textContent !== t) e.textContent = t;
   }
